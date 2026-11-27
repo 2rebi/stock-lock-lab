@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:55432/stock_lab?connectTimeout=5&socketTimeout=15
+    username: stock_lab
+    password: stock_lab
+    hikari:
+      connection-timeout: 5000
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  main:
+    banner-mode: "off"
+
+logging:
+  level:
+    root: warn
