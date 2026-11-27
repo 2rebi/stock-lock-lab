@@ -38,7 +38,7 @@ docker compose up -d --wait postgres
 
 - `docker compose ps`에서 DB가 정상 상태인지, 실행한 `-Pscenario`가 현재 수정과 일치하는지 확인합니다. 결과를 다시 출력하려면 테스트 명령에 `--rerun-tasks`를 추가하세요.
 - 기본·낙관적 시나리오에서는 같은 상품을 조회하는 두 독립 트랜잭션이 모두 A의 커밋 전에 읽어야 합니다. 비관적 시나리오에서는 차감 서비스 안에서 쓰기 잠금을 적용한 조회가 먼저 실행되어야 합니다.
-- JPA가 실행한 SQL을 보고 싶다면 `LOGGING_LEVEL_ORG_HIBERNATE_SQL=DEBUG ./gradlew test --rerun-tasks -Pscenario=optimistic`을 실행합니다. 비관적 잠금의 조회 SQL을 확인하려면 시나리오를 `pessimistic`으로 바꿉니다.
+- JPA가 실행한 SQL을 보고 싶다면 `SPRING_JPA_SHOW_SQL=true ./gradlew test --rerun-tasks -Pscenario=optimistic`을 실행합니다. 비관적 잠금의 조회 SQL을 확인하려면 시나리오를 `pessimistic`으로 바꿉니다.
 - 이 실습은 PostgreSQL의 단일 상품 행과 두 요청의 실행 순서를 검증합니다. 다중 행의 교착, 운영 부하에서의 대기 시간, 재시도 정책은 각각 추가 검증이 필요합니다.
 
 ## 예시 풀이

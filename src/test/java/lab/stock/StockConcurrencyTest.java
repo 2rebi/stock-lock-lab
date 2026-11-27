@@ -61,31 +61,29 @@ class StockConcurrencyTest {
     @Test
     void comparesTwoConcurrentPurchases() throws Exception {
         Scenario scenario = Scenario.valueOf(System.getProperty("stock.scenario").toUpperCase(Locale.ROOT));
-        ReadStage requestA = new ReadStage("A", true);
-        ReadStage requestB = new ReadStage("B", scenario != Scenario.PESSIMISTIC);
+        ReadStage requestA = new ReadStage("A");
+        ReadStage requestB = new ReadStage("B");
         ExecutorService workers = Executors.newFixedThreadPool(2);
 
         try {
             Future<Outcome> first = workers.submit(() -> purchase(requestA));
-            await(requestA.read, "A reads stock");
-            assertThat(requestA.quantity).isEqualTo(INITIAL_QUANTITY);
+            assertThat(awaitRead(requestA)).isEqualTo(INITIAL_QUANTITY);
 
             Future<Outcome> second = workers.submit(() -> purchase(requestB));
             if (scenario == Scenario.PESSIMISTIC) {
                 await(requestB.queryStarting, "B starts its stock query");
                 awaitDatabaseLock(requestA, requestB);
             } else {
-                await(requestB.read, "B reads stock before A commits");
-                assertThat(requestB.quantity).isEqualTo(INITIAL_QUANTITY);
+                assertThat(awaitRead(requestB)).isEqualTo(INITIAL_QUANTITY);
             }
 
             requestA.resume.countDown();
             Outcome firstResult = first.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            if (scenario == Scenario.PESSIMISTIC) {
+                assertThat(awaitRead(requestB)).isZero();
+            }
             requestB.resume.countDown();
             Outcome secondResult = second.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            if (scenario == Scenario.PESSIMISTIC) {
-                assertThat(requestB.quantity).isZero();
-            }
 
             verifyResults(scenario, firstResult, secondResult);
         } finally {
@@ -151,6 +149,12 @@ class StockConcurrencyTest {
         return stocks.findById(STOCK_ID).orElseThrow().quantity();
     }
 
+    private static int awaitRead(ReadStage stage) throws InterruptedException {
+        await(stage.read, stage.name + " reads stock");
+        System.out.printf("[%s] read stock=%d%n", stage.name, stage.quantity);
+        return stage.quantity;
+    }
+
     private static void await(CountDownLatch latch, String action) throws InterruptedException {
         assertThat(latch.await(WAIT_SECONDS, TimeUnit.SECONDS)).as(action).isTrue();
     }
@@ -175,13 +179,12 @@ class StockConcurrencyTest {
         private final String name;
         private final CountDownLatch queryStarting = new CountDownLatch(1);
         private final CountDownLatch read = new CountDownLatch(1);
-        private final CountDownLatch resume;
+        private final CountDownLatch resume = new CountDownLatch(1);
         private int pid;
         private int quantity;
 
-        ReadStage(String name, boolean pauseAfterRead) {
+        ReadStage(String name) {
             this.name = name;
-            this.resume = new CountDownLatch(pauseAfterRead ? 1 : 0);
         }
     }
 
@@ -226,7 +229,6 @@ class StockConcurrencyTest {
                 return;
             }
             stage.quantity = quantity;
-            System.out.printf("[%s] read stock=%d%n", stage.name, quantity);
             stage.read.countDown();
             try {
                 await(stage.resume, stage.name + " can continue after reading");
