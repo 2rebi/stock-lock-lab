@@ -10,10 +10,10 @@
 ```sh
 java -version
 docker compose up -d --wait postgres
-./gradlew test -Pscenario=baseline
+./gradlew test
 ```
 
-테스트는 기본으로 `127.0.0.1:55432`의 실습 전용 DB `stock_lab`에 연결합니다. 같은 버전의 PostgreSQL을 따로 실행했다면 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`로 접속 정보를 지정할 수 있습니다. 테스트가 테이블을 생성하고 삭제하므로 실습 전용 DB를 사용하세요.
+테스트는 기본으로 `127.0.0.1:55432`의 실습 전용 DB `stock_lab`에 연결합니다. 같은 버전의 PostgreSQL을 따로 실행했다면 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`로 접속 정보를 지정할 수 있습니다. 테스트는 실행마다 전용 스키마를 만들고 종료할 때 삭제합니다. 실습용 DB에서 스키마를 생성할 수 있는 계정을 사용하세요.
 
 ## 30분 실습
 

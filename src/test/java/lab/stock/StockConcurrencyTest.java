@@ -1,12 +1,14 @@
 package lab.stock;
 
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +18,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +30,7 @@ class StockConcurrencyTest {
     private static final long STOCK_ID = 1L;
     private static final int INITIAL_QUANTITY = 1;
     private static final long WAIT_SECONDS = 10;
+    private static final String SCHEMA = "stock_lock_lab_" + UUID.randomUUID().toString().replace("-", "");
 
     @Autowired
     private StockRepository stocks;
@@ -38,6 +43,16 @@ class StockConcurrencyTest {
 
     @Autowired
     private TestReadObserver observer;
+
+    @DynamicPropertySource
+    static void useFreshSchema(DynamicPropertyRegistry properties) {
+        properties.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+    }
+
+    @AfterAll
+    static void dropRunSchema(@Autowired JdbcTemplate jdbc) {
+        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+    }
 
     @BeforeEach
     void resetStock() {
