@@ -10,29 +10,32 @@
 ```sh
 java -version
 docker compose up -d --wait postgres
-./gradlew test
 ```
 
 테스트는 기본으로 `127.0.0.1:55432`의 실습 전용 DB `stock_lab`에 연결합니다. 같은 버전의 PostgreSQL을 따로 실행했다면 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`로 접속 정보를 지정할 수 있습니다. 테스트는 실행마다 전용 스키마를 만들고 종료할 때 삭제합니다. 실습용 DB에서 스키마를 생성할 수 있는 계정을 사용하세요.
 
 ## 30분 실습
 
-준비를 마친 상태에서 시작합니다. 두 풀이를 각각 `starter` 태그에서 시작하면 잠금 하나를 적용했을 때의 효과를 비교할 수 있습니다.
+환경 준비를 마친 뒤 `starter` 태그로 이동합니다. 두 풀이도 각각 이 태그에서 시작해 잠금 하나를 적용했을 때의 효과를 비교합니다.
+
+```sh
+git switch --detach starter
+```
 
 | 시간 | 수행 내용 | 완료 조건 |
 |---|---|---|
 | 6분 | `./gradlew test -Pscenario=baseline`을 실행합니다. | 두 요청이 모두 재고 1을 읽고 성공하는 순서를 찾고, 실제 차감량을 계산합니다. |
-| 9분 | `git switch -c exercise/optimistic starter`로 시작해 `Stock`의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | B가 버전 충돌로 롤백되고, 성공 1건과 최종 재고 0을 확인합니다. |
-| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic starter`를 실행합니다. `StockRepository`의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | B가 DB에서 기다렸다가 재고 0을 읽고, 재고 부족으로 끝나는 것을 확인합니다. |
+| 9분 | `git switch -c exercise/optimistic starter`로 시작해 [`Stock`](src/main/java/lab/stock/Stock.java)의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | B가 버전 충돌로 롤백되고, 성공 1건과 최종 재고 0을 확인합니다. |
+| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic starter`를 실행합니다. [`StockRepository`](src/main/java/lab/stock/StockRepository.java)의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | B가 DB에서 기다렸다가 재고 0을 읽고, 재고 부족으로 끝나는 것을 확인합니다. |
 | 6분 | 세 실행 결과를 기록합니다. | 성공·실패 건수, 실패 이유, 최종 재고, 업무 규칙 준수 여부를 설명할 수 있습니다. |
 
 동시 실행은 `StockConcurrencyTest`가 제어합니다. 로그의 `expected_stock`은 초기 재고에서 **보고된 성공 건수**를 뺀 값입니다. 잠금 적용 전 테스트는 의도한 이상 현상을 재현했을 때 통과하므로, 업무 규칙 위반 여부는 `consistent`로 확인하세요.
 
-| 시나리오 | 성공 | 실패 | 최종 재고 | 로그에서 찾을 증거 |
-|---|---:|---:|---:|---|
-| `baseline` | 2 | 0 | 0 | 두 요청이 재고 1을 읽고 커밋 |
-| `optimistic` | 1 | 1 | 0 | 버전 충돌과 롤백 |
-| `pessimistic` | 1 | 1 | 0 | DB 잠금 대기, 그 뒤 재고 0 조회 |
+| 시나리오 | 성공 | 실패 | 최종 재고 | `expected_stock` | `consistent` | 로그에서 찾을 증거 |
+|---|---:|---:|---:|---:|---|---|
+| `baseline` | 2 | 0 | 0 | -1 | `false` | 두 요청이 재고 1을 읽고 커밋 |
+| `optimistic` | 1 | 1 | 0 | 0 | `true` | B가 버전 충돌로 롤백 (`CONFLICT`) |
+| `pessimistic` | 1 | 1 | 0 | 0 | `true` | B가 DB 잠금을 기다린 뒤 재고 0을 읽음 (`SOLD_OUT`) |
 
 ## 실행이 예상과 다를 때
 
@@ -43,6 +46,6 @@ docker compose up -d --wait postgres
 
 ## 예시 풀이
 
-`solution/optimistic`과 `solution/pessimistic`에서 각 예시 구현을 확인할 수 있습니다. 각 브랜치에서 `./gradlew test`를 실행하면 해당 시나리오가 기본으로 선택됩니다.
+`solution/optimistic`과 `solution/pessimistic`에서 각 예시 구현을 확인할 수 있습니다. 각 풀이 브랜치에서 `./gradlew test`를 실행하면 재고 1개에 대한 두 동시 구매 요청의 HTTP 응답이 `200`과 `409`로 한 건씩 오는지 확인합니다. `409` 응답의 `code`는 낙관적 잠금에서 `STOCK_CONFLICT` 또는 `SOLD_OUT`, 비관적 잠금에서 `SOLD_OUT`입니다.
 
 실습을 마친 뒤 `docker compose down`으로 DB를 종료합니다.
