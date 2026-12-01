@@ -3,6 +3,7 @@ package lab.stock;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 @Entity
 @Table(name = "stocks")
@@ -12,7 +13,8 @@ public class Stock {
     private Long id;
     private int quantity;
 
-    // TODO: 낙관적 잠금 실습에서 버전 필드를 추가하세요.
+    @Version
+    private Long version;
 
     protected Stock() {
     }
