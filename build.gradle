@@ -29,11 +29,6 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
-    def scenario = providers.gradleProperty('scenario').get()
-    if (!(scenario.toLowerCase(Locale.ROOT) in ['baseline', 'optimistic', 'pessimistic'])) {
-        throw new GradleException("Unknown scenario '${scenario}'. Use baseline, optimistic, or pessimistic.")
-    }
-    systemProperty 'stock.scenario', scenario
     testLogging {
         events 'passed', 'failed', 'skipped'
         exceptionFormat = 'full'
