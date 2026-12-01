@@ -1,6 +1,7 @@
 package lab.stock;
 
-import org.springframework.beans.factory.ObjectProvider;
+import java.util.NoSuchElementException;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,19 +14,21 @@ public class StockPurchaseService {
     }
 
     private final StockRepository stocks;
-    private final StockReadObserver observer;
 
-    StockPurchaseService(StockRepository stocks, ObjectProvider<StockReadObserver> observers) {
+    StockPurchaseService(StockRepository stocks) {
         this.stocks = stocks;
-        this.observer = observers.getIfAvailable(() -> new StockReadObserver() {});
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Result purchaseOne(long stockId) {
-        observer.beforeRead();
-        Stock stock = stocks.findStockById(stockId).orElseThrow();
-        observer.afterRead(stock.quantity());
-
+        Stock stock = stocks.findStockById(stockId)
+                .orElseThrow(() -> new StockNotFoundException(stockId));
         return stock.tryDecreaseOne() ? Result.SUCCESS : Result.SOLD_OUT;
+    }
+
+    static final class StockNotFoundException extends NoSuchElementException {
+        StockNotFoundException(long stockId) {
+            super("Stock not found: " + stockId);
+        }
     }
 }

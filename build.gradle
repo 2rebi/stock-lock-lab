@@ -16,8 +16,10 @@ repositories {
 dependencies {
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     runtimeOnly 'org.postgresql:postgresql'
 
+    testImplementation 'io.rest-assured:rest-assured:6.3.0'
     testImplementation 'org.springframework.boot:spring-boot-test'
     testImplementation 'org.springframework:spring-test'
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -27,7 +29,11 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
-    systemProperty 'stock.scenario', providers.gradleProperty('scenario').get()
+    def scenario = providers.gradleProperty('scenario').get()
+    if (!(scenario.toLowerCase(Locale.ROOT) in ['baseline', 'optimistic', 'pessimistic'])) {
+        throw new GradleException("Unknown scenario '${scenario}'. Use baseline, optimistic, or pessimistic.")
+    }
+    systemProperty 'stock.scenario', scenario
     testLogging {
         events 'passed', 'failed', 'skipped'
         exceptionFormat = 'full'

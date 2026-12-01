@@ -34,8 +34,10 @@ git switch --detach starter
 | 시나리오 | 성공 | 실패 | 최종 재고 | `expected_stock` | `consistent` | 로그에서 찾을 증거 |
 |---|---:|---:|---:|---:|---|---|
 | `baseline` | 2 | 0 | 0 | -1 | `false` | 두 요청이 재고 1을 읽고 커밋 |
-| `optimistic` | 1 | 1 | 0 | 0 | `true` | B가 버전 충돌로 롤백 (`CONFLICT`) |
-| `pessimistic` | 1 | 1 | 0 | 0 | `true` | B가 DB 잠금을 기다린 뒤 재고 0을 읽음 (`SOLD_OUT`) |
+| `optimistic` | 1 | 1 | 0 | 0 | `true` | 한 요청이 버전 충돌로 롤백 |
+| `pessimistic` | 1 | 1 | 0 | 0 | `true` | 한 요청이 DB 잠금을 기다린 뒤 품절 처리 (`SOLD_OUT`) |
+
+`main`의 HTTP 실습 테스트는 `CyclicBarrier`로 두 `POST /stocks/{stockId}/purchases` 요청을 함께 시작합니다. 별도의 테스트용 DB 연결이 재고 행을 잠시 잠급니다. 기본·낙관적 시나리오에서는 두 요청의 `UPDATE`가, 비관적 시나리오에서는 잠금을 요청하는 `SELECT`가 대기합니다. 두 요청이 대기 상태에 들어가면 테스트용 잠금을 해제하고 HTTP 응답과 최종 재고를 비교합니다. HTTP 응답의 A·B는 클라이언트 요청 구분이며, 실제 DB 대기 순서는 `[DB]` 로그에서 확인합니다.
 
 ## 실행이 예상과 다를 때
 
