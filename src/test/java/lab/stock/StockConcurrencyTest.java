@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import io.restassured.response.Response;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,8 @@ import static io.restassured.RestAssured.config;
 import static io.restassured.RestAssured.given;
 import static io.restassured.config.HttpClientConfig.httpClientConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.oneOf;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @ActiveProfiles("test")
@@ -59,33 +62,37 @@ class StockConcurrencyTest {
         stocks.saveAndFlush(new Stock(STOCK_ID, INITIAL_QUANTITY));
 
         CyclicBarrier barrier = new CyclicBarrier(2);
-        Callable<Integer> purchase = () -> {
+        Callable<Response> purchase = () -> {
             barrier.await(WAIT_SECONDS, TimeUnit.SECONDS);
             return purchaseOverHttp();
         };
 
         try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
             // when
-            Future<Integer> purchaseA = workers.submit(purchase);
-            Future<Integer> purchaseB = workers.submit(purchase);
+            Future<Response> purchaseA = workers.submit(purchase);
+            Future<Response> purchaseB = workers.submit(purchase);
 
-            int statusA = purchaseA.get(WAIT_SECONDS * 2, TimeUnit.SECONDS);
-            int statusB = purchaseB.get(WAIT_SECONDS * 2, TimeUnit.SECONDS);
+            Response responseA = purchaseA.get(WAIT_SECONDS * 2, TimeUnit.SECONDS);
+            Response responseB = purchaseB.get(WAIT_SECONDS * 2, TimeUnit.SECONDS);
 
             // then
-            System.out.printf("[HTTP] A=%d B=%d%n", statusA, statusB);
-            assertThat(List.of(statusA, statusB)).containsExactlyInAnyOrder(200, 409);
+            int finalStock = stocks.findById(STOCK_ID).orElseThrow().quantity();
+            System.out.printf("[HTTP] A=%d B=%d | A body=%s B body=%s | final_stock=%d%n",
+                    responseA.statusCode(), responseB.statusCode(), responseA.asString(), responseB.asString(), finalStock);
+            assertThat(List.of(responseA, responseB)).satisfiesExactlyInAnyOrder(
+                    response -> response.then().statusCode(200).body("code", equalTo("SUCCESS")),
+                    response -> response.then().statusCode(409).body("code", oneOf("STOCK_CONFLICT", "SOLD_OUT")));
+            assertThat(finalStock).as("두 구매 요청이 끝난 뒤의 재고").isZero();
         }
     }
 
-    private int purchaseOverHttp() {
+    private Response purchaseOverHttp() {
         return given()
                 .baseUri("http://127.0.0.1")
                 .port(port)
                 .config(config().httpClient(httpClientConfig()
                         .connectTimeout(Duration.ofSeconds(WAIT_SECONDS))
                         .readTimeout(Duration.ofSeconds(WAIT_SECONDS * 2))))
-                .post("/stocks/{stockId}/purchases", STOCK_ID)
-                .statusCode();
+                .post("/stocks/{stockId}/purchases", STOCK_ID);
     }
 }
