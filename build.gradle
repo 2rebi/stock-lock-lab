@@ -37,9 +37,14 @@ def jdbcDatabase = providers.environmentVariable('SPRING_DATASOURCE_URL').map { 
     }
     parts[1].toLowerCase(Locale.ROOT)
 }
-def db = providers.gradleProperty('db').map { it.toLowerCase(Locale.ROOT) }.orElse(jdbcDatabase).getOrElse('h2')
+def labDb = providers.environmentVariable('LAB_DB')
+def db = providers.gradleProperty('db').map { it.toLowerCase(Locale.ROOT) }
+        .orElse(labDb).orElse(jdbcDatabase).getOrElse('h2')
 if (!(db in ['h2', 'postgresql', 'mysql'])) {
     throw new GradleException("Unknown database '${db}'. Use h2, postgresql, or mysql.")
+}
+if (labDb.present && labDb.get() != db) {
+    throw new GradleException("The Gradle db property '${db}' must match LAB_DB='${labDb.get()}'.")
 }
 if (jdbcDatabase.present && jdbcDatabase.get() != db) {
     throw new GradleException("SPRING_DATASOURCE_URL must use jdbc:${db}: for the selected database.")

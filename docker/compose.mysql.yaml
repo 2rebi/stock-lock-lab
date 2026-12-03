@@ -1,0 +1,19 @@
+services:
+  db:
+    image: mysql:9.7.4.1
+    environment:
+      MYSQL_DATABASE: stock_lab
+      MYSQL_USER: stock_lab
+      MYSQL_PASSWORD: stock_lab
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "127.0.0.1:53306:3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./mysql/lab-grants.sql:/docker-entrypoint-initdb.d/lab-grants.sql:ro
+    healthcheck:
+      test: ["CMD", "mysql", "-h", "127.0.0.1", "-ustock_lab", "-pstock_lab", "-e", "SELECT 1", "stock_lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
