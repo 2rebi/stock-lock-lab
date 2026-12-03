@@ -1,8 +1,8 @@
-# RabbitMQ 대기열과 폴링으로 선착순 구매하기
+# RabbitMQ 대기열로 선착순 구매하기 · SSE
 
 재고가 두 개 남았을 때 1번과 2번 고객이 구매하고 3번 고객이 품절 안내를 받아야 합니다. 세 사람 중 아무나 두 사람만 성공해도 재고는 0이 됩니다. 이 예제에서는 누가 성공했는지까지 확인합니다.
 
-`example/rabbitmq-fifo-polling`은 완성된 독립 예제입니다. 같은 상품에서 서버가 접수 트랜잭션을 커밋한 순서로 번호를 확정합니다. 두 사람이 동시에 눌렀다면 먼저 번호를 확정한 쪽이 앞섭니다. HTTP 응답이 화면에 도착하는 차례는 서로 바뀔 수 있습니다.
+`example/rabbitmq-fifo-sse`은 완성된 독립 예제입니다. 같은 상품에서 서버가 접수 트랜잭션을 커밋한 순서로 번호를 확정합니다. 두 사람이 동시에 눌렀다면 먼저 번호를 확정한 쪽이 앞섭니다. HTTP 응답이 화면에 도착하는 차례는 서로 바뀔 수 있습니다.
 
 접수번호는 PostgreSQL이 발급하고, 워커는 RabbitMQ에서 메시지를 꺼내 재고를 처리합니다. 브로커 전달 순서가 뒤바뀌거나 같은 메시지가 다시 와도 앞번호의 구매 결과가 먼저 확정됩니다.
 
@@ -21,7 +21,7 @@
 Java 21과 Docker Compose가 필요합니다. Spring Boot 4.0.10과 Gradle Wrapper 8.14.3을 사용합니다. Compose가 PostgreSQL 19.0과 RabbitMQ 4.4.1을 함께 시작합니다.
 
 ~~~sh
-git switch example/rabbitmq-fifo-polling
+git switch example/rabbitmq-fifo-sse
 docker compose up -d --wait
 ./gradlew test
 ./gradlew bootRun
@@ -32,6 +32,37 @@ docker compose up -d --wait
 다른 답안을 실행할 때는 현재 브랜치에서 먼저 `docker compose down`으로 포트를 비워 주세요.
 
 새 DB에는 상품 1과 재고 2개가 있습니다. 요청과 결과는 Compose 볼륨에 저장되므로 앱이나 DB를 재시작해도 이어집니다. 마치면 `docker compose down`으로 종료하세요. `docker compose down -v`는 현재 Compose 프로젝트의 볼륨을 삭제합니다. 처음 상태로 되돌리고 싶을 때만 사용하세요.
+
+## 결과를 SSE로 받기
+
+구매 POST의 `202`는 접수 완료를 뜻합니다. 응답에 담긴 `Location`에 `/events`를 붙여 같은 고객으로 연결하면, 서버가 결과를 `text/event-stream`으로 보냅니다. 두 터미널에서 서버와 아래 명령을 각각 실행하세요.
+
+~~~sh
+api=http://localhost:8080
+key=$(uuidgen)
+location=$(curl -fsS -D - -o /dev/null -X POST "$api/stocks/1/purchase-requests" \
+  -H 'X-Buyer-Id: 7' -H "Idempotency-Key: $key" |
+  awk 'tolower($1)=="location:" {gsub("\r","",$2); print $2}')
+
+stream() {
+  curl -fNsS -H 'Accept: text/event-stream' -H 'X-Buyer-Id: 7' "$api$location/events"
+}
+stream
+~~~
+
+각 `event:purchase`의 `data:` 줄에는 접수번호와 상태가 담긴 JSON이 있습니다. 워커가 처리하기 전에 연결하면 `PENDING`을 먼저 받고, 같은 연결에서 `SUCCESS` 또는 `SOLD_OUT`을 받으면 스트림이 닫힙니다. 워커가 먼저 끝냈다면 최종 이벤트 한 건만 받습니다.
+
+연결이 중간에 끊기거나 대기 시간이 끝났다면 같은 셸에서 `stream`을 다시 실행하세요. 재연결은 현재 DB 상태를 다시 읽으므로 같은 최종 상태를 여러 번 받을 수 있습니다. 클라이언트는 최종 상태를 확인하면 재연결을 멈춥니다. 일반 조회도 가능합니다.
+
+~~~sh
+curl -i -H 'X-Buyer-Id: 7' "$api$location"
+~~~
+
+기본 설정은 인스턴스당 대기 연결 64개, 연결당 30초, 결과 조회 간격 250ms입니다. 각각 `purchase.sse.max-connections`, `purchase.sse.timeout-ms`, `purchase.sse.poll-ms`로 조정합니다. 대기 자리가 모두 차면 `503`과 `Retry-After: 1`을 반환합니다. 구매 접수는 유지되므로 1초 뒤 같은 주소에 연결하면 됩니다. 다른 고객의 UUID와 없는 UUID는 `404`, 잘못된 UUID와 누락되거나 유효하지 않은 고객 헤더는 `400`입니다.
+
+서블릿 요청 스레드는 연결을 열고 반납합니다. 대기 중인 연결마다 가상 스레드 하나가 영수증을 주기적으로 조회하고 각 조회가 끝날 때 DB 연결을 반납합니다. 워커와 연결을 맺은 서버가 서로 달라도 커밋된 결과를 볼 수 있습니다. 대기 연결이 64개라면 기본 간격에서 초당 약 256회의 조회가 발생합니다. 프록시에서는 이벤트 버퍼링과 유휴 연결 제한을 확인하세요. 이 예제는 고객 헤더가 필요하므로 브라우저에서는 헤더를 지정할 수 있는 `fetch` 스트리밍 클라이언트를 사용하세요. [Spring MVC 비동기 요청](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html)
+
+자동 테스트 `./gradlew test --tests '*PurchaseEventsTest'`는 재고 행 잠금으로 처리를 잠시 지연시켜 첫 이벤트를 읽은 뒤, 잠금을 풀고 실제 워커의 최종 이벤트를 받습니다. 대기 만료, 연결 한도, 재연결, 품절, 소유자 확인도 실제 HTTP로 검사합니다. [SSE 컨트롤러](src/main/java/lab/fifo/PurchaseEventsController.java) · [SSE 테스트](src/test/java/lab/fifo/PurchaseEventsTest.java)
 
 ## 구매 접수와 공통 조회 API
 
@@ -63,17 +94,6 @@ curl -i http://localhost:8080/purchase-requests/9cb4e166-b805-4f54-a043-4c07e291
 | 내 요청의 결과 조회 | `200`. `PENDING`이면 1초 뒤 다시 조회합니다. `SUCCESS` 또는 `SOLD_OUT`이면 폴링을 끝냅니다. 두 최종 상태에는 완료 시각도 들어 있습니다. |
 | 없는 상품에 접수하거나 다른 고객·없는 요청을 조회 | `404` |
 | 필수 헤더 누락, 잘못된 UUID, 잘못된 고객 번호 | `400` |
-
-다음은 POSIX 셸과 `curl`로 1초 간격으로 조회하는 예입니다. 같은 터미널에서 `LOCATION`에 접수 응답의 경로를 넣으세요. 이 예시는 JSON 본문에서 상태를 읽기 위해 `jq`를 사용합니다.
-
-~~~sh
-LOCATION=/purchase-requests/9cb4e166-b805-4f54-a043-4c07e29159aa
-while result=$(curl -fsS -H 'X-Buyer-Id: 7' "http://localhost:8080$LOCATION"); do
-  echo "$result"
-  [ "$(echo "$result" | jq -r '.status')" = PENDING ] || break
-  sleep 1
-done
-~~~
 
 `X-Buyer-Id`는 수강생이 여러 고객을 직접 재현하기 위한 양의 정수입니다. 운영 서비스에서는 인증된 사용자 ID를 사용하세요.
 
@@ -153,4 +173,4 @@ docker compose exec -T db psql -U stock_fifo -d stock_fifo -c "
 
 [브로커 장애와 재전송 테스트](src/test/java/lab/fifo/BrokerDeliveryTest.java)는 큐에서 메시지를 지운 뒤 재발행해 복구합니다. 늦게 온 중복 메시지와 아직 차례가 오지 않은 메시지가 재고에 미치는 영향도 확인합니다.
 
-이 브랜치는 PostgreSQL 19.0과 RabbitMQ 4.4.1에서 `./gradlew clean test bootJar`로 검증했습니다. 테스트 16개가 통과했고, 빌드한 JAR로 README의 폴링 예제를 실행해 `SUCCESS` 응답과 재고 1개 차감을 확인했습니다.
+이 브랜치는 PostgreSQL 19.0과 RabbitMQ 4.4.1에서 `./gradlew clean test bootJar`로 검증했습니다. 테스트 19개가 통과했고, 빌드한 JAR로 README의 SSE 예제를 실행해 `SUCCESS` 응답과 재고 1개 차감을 확인했습니다.
