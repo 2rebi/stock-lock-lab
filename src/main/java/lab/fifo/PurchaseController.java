@@ -43,14 +43,14 @@ class PurchaseController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(receipt);
     }
 
-    private static UUID parseUuid(String value) {
+    static UUID parseUuid(String value) {
         if (!UUID_FORMAT.matcher(value).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         return UUID.fromString(value);
     }
 
-    private static void requireBuyer(long buyerId) {
+    static void requireBuyer(long buyerId) {
         if (buyerId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
