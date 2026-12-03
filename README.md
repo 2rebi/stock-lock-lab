@@ -94,6 +94,8 @@ HTTP 로그의 A와 B는 클라이언트에서 붙인 요청 이름입니다. DB
 ./gradlew test --tests '*allowsOnlyOnePurchaseOverHttp' --rerun-tasks
 ```
 
-`@SpringBootTest(RANDOM_PORT)`로 내장 서버를 띄웁니다. 두 스레드는 `CyclicBarrier`에서 만난 뒤 REST Assured로 구매 요청을 하나씩 보냅니다. 먼저 행 잠금을 얻은 요청이 재고를 차감해 커밋하면, 다른 요청은 재고 0을 읽습니다. [테스트](src/test/java/lab/stock/StockConcurrencyTest.java)는 HTTP `200`과 `409`가 한 건씩 오는지 확인합니다.
+`@SpringBootTest(RANDOM_PORT)`로 내장 서버를 띄웁니다. 두 스레드는 `CyclicBarrier`에서 만난 뒤 REST Assured로 구매 요청을 하나씩 보냅니다. 먼저 행 잠금을 얻은 요청은 재고를 차감해 `200 SUCCESS`를 받습니다. 뒤 요청은 재고 0을 읽고 `409 SOLD_OUT`을 받습니다.
+
+테스트는 A와 B의 순서에 관계없이 두 응답의 HTTP 상태와 본문 `code`를 짝지어 검사합니다. 두 요청이 끝나면 DB에서 상품을 다시 조회해 최종 재고가 0인지 확인합니다. 실행 로그의 `[HTTP]` 줄에서 두 응답과 `final_stock`을 함께 볼 수 있습니다. [테스트](src/test/java/lab/stock/StockConcurrencyTest.java)
 
 Compose를 사용했다면 실습을 마친 뒤 `docker compose down`으로 DB를 종료합니다.
