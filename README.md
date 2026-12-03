@@ -4,11 +4,11 @@
 
 ## 실습할 DB 고르기
 
-Java 21만 있으면 기본 DB인 H2로 바로 시작할 수 있습니다. 프로젝트 디렉터리에서 `./gradlew test`를 실행하세요. MySQL이나 PostgreSQL을 쓰려면 Docker Compose 2.20.3 이상을 준비하고 같은 터미널에서 `LAB_DB`를 설정하세요.
+이 실습은 Java 21과 Spring Boot 4.0.10을 사용합니다. 기본 DB인 H2로 시작하려면 프로젝트 디렉터리에서 `./gradlew test`를 실행하세요. MySQL이나 PostgreSQL을 쓰려면 Docker Compose 2.20.3 이상을 준비하고 같은 터미널에서 `LAB_DB`를 설정하세요.
 
 | DB | 터미널에서 선택 | 연결 위치 |
 |---|---|---|
-| H2 (기본값) | 설정 생략 | JVM 메모리 |
+| H2 2.4.240 (기본값) | 설정 생략 | JVM 메모리 |
 | MySQL 9.7.4.1 LTS | `export LAB_DB=mysql` | `127.0.0.1:53306/stock_lab` |
 | PostgreSQL 19.0 | `export LAB_DB=postgresql` | `127.0.0.1:55432/stock_lab` |
 
@@ -38,7 +38,19 @@ H2로 돌아갈 때는 `docker compose down`으로 컨테이너를 종료하세�
 
 잠금 방식은 코드에서 직접 구현합니다. 시작 코드의 `-Pscenario`는 테스트가 어떤 결과를 기대할지 정하는 옵션입니다. 예를 들어 `LAB_DB=mysql`을 설정하고 낙관적 잠금을 구현했다면 `./gradlew test -Pscenario=optimistic`으로 확인합니다.
 
-이미 실행 중인 DB 서버에 연결할 때는 `-Pdb=mysql` 또는 `-Pdb=postgresql`도 사용할 수 있습니다. 기본 주소나 계정이 다르면 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`를 지정하세요. Gradle은 DB 선택값이 없으면 JDBC URL에서 종류를 읽고, 둘 다 없으면 H2를 씁니다. `LAB_DB`, Gradle의 `db` 속성, JDBC URL에 서로 다른 종류를 지정하면 실행 전에 오류가 납니다.
+### 이미 실행 중인 DB에 연결하기
+
+기존 MySQL 서버를 쓰려면 `./gradlew test -Pdb=mysql`을 실행하세요. PostgreSQL은 `-Pdb=postgresql`을 씁니다. 서버 주소나 계정이 실습 기본값과 다르면 같은 터미널에서 필요한 환경 변수만 설정하세요.
+
+| 환경 변수 | Spring Boot 설정 | 어디에 쓰나요? |
+|---|---|---|
+| `SPRING_DATASOURCE_URL` | `spring.datasource.url` | Spring Boot가 접속할 JDBC 주소입니다. Gradle도 주소의 `jdbc:mysql:` 같은 접두사를 읽어 DB 종류를 확인합니다. |
+| `SPRING_DATASOURCE_USERNAME` | `spring.datasource.username` | 커넥션 풀이 DB에 로그인할 때 쓸 사용자 이름입니다. |
+| `SPRING_DATASOURCE_PASSWORD` | `spring.datasource.password` | 해당 DB 사용자의 비밀번호입니다. |
+
+Spring Boot가 환경 변수 이름을 위 설정에 자동으로 연결하므로 앱 코드에서 `System.getenv()`를 호출할 필요가 없습니다. 예를 들어 `export SPRING_DATASOURCE_USERNAME=lab_user`만 실행하면 사용자 이름은 `lab_user`로 바뀌고, 비밀번호는 선택한 DB의 YAML 기본값을 씁니다. 기존 계정의 비밀번호도 다르면 `SPRING_DATASOURCE_PASSWORD`에 그 값을 지정하세요. [MySQL 기본 설정](src/main/resources/db/mysql.yaml) · [Spring Boot 환경 변수 매핑](https://docs.spring.io/spring-boot/4.0/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.relaxed-binding.environment-variables)
+
+Gradle은 DB 종류를 고를 때 `-Pdb`, `LAB_DB`, JDBC URL 순서로 확인하고 셋 다 없으면 H2를 씁니다. 여러 곳에 지정한 DB 종류가 다르면 실행 전에 오류를 냅니다. [Gradle의 DB 선택 코드](build.gradle)
 
 테스트는 실행할 때마다 전용 스키마(MySQL에서는 데이터베이스)를 만들고 끝나면 삭제합니다. PostgreSQL 계정에는 스키마 생성 권한이 필요합니다. [MySQL 실습 계정 권한](docker/mysql/lab-grants.sql)
 
