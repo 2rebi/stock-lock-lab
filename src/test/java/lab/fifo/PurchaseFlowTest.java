@@ -51,8 +51,20 @@ class PurchaseFlowTest {
     @Autowired
     private DataSource dataSource;
 
+    // 스케줄러의 발행 주기와 소비 주기를 테스트에서 한 번씩 진행한다.
+    private boolean step() {
+        worker.publishNext();
+        return worker.consumeNext();
+    }
+
+    @Autowired
+    private TicketTransport transport;
+
     @BeforeEach
     void resetFixtures() {
+        while (transport.receive(ignored -> {})) {
+            // 이전 테스트에서 재전송한 메시지까지 현재 큐에서 비운다.
+        }
         jdbc.execute("TRUNCATE purchase_requests, stock_purchase_queues, stocks");
         jdbc.update("INSERT INTO stocks (id, quantity) VALUES (1, 2), (2, 1)");
         jdbc.update("INSERT INTO stock_purchase_queues (stock_id) VALUES (1), (2)");
@@ -88,19 +100,19 @@ class PurchaseFlowTest {
         assertThat(poll(b, 2).jsonPath().getLong("ticketNo")).isEqualTo(2);
         assertThat(poll(c, 3).jsonPath().getLong("ticketNo")).isEqualTo(3);
 
-        assertThat(worker.processNext()).isTrue();
+        assertThat(step()).isTrue();
         assertThat(status(a, 1)).isEqualTo("SUCCESS");
         assertThat(status(b, 2)).isEqualTo("PENDING");
-        assertThat(worker.processNext()).isTrue();
+        assertThat(step()).isTrue();
         Response replay = submit(1, 2, keyB);
         assertThat(replay.statusCode()).isEqualTo(200);
         assertThat(replay.getHeader("Location")).isEqualTo(b);
         assertThat(replay.jsonPath().getString("completedAt")).isNotBlank();
         assertThat(status(b, 2)).isEqualTo("SUCCESS");
         assertThat(status(c, 3)).isEqualTo("PENDING");
-        assertThat(worker.processNext()).isTrue();
+        assertThat(step()).isTrue();
         assertThat(status(c, 3)).isEqualTo("SOLD_OUT");
-        assertThat(worker.processNext()).isFalse();
+        assertThat(step()).isFalse();
         assertThat(queueState()).containsExactly(0L, 3L, 3L, 3L);
     }
 
@@ -121,8 +133,11 @@ class PurchaseFlowTest {
         assertThat(receipts).extracting(r -> r.jsonPath().getInt("ticketNo"))
                 .containsExactlyInAnyOrder(1, 2, 3, 4, 5, 6, 7, 8);
         simultaneously(4, () -> {
-            while (worker.processNext()) {
-                // Each invocation commits exactly one ticket.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (queueState().getLast() < 8 && System.nanoTime() < deadline) {
+                if (!step()) {
+                    Thread.sleep(10);
+                }
             }
             return true;
         });
@@ -140,14 +155,15 @@ class PurchaseFlowTest {
         // Fail the last SQL of the worker transaction, after inventory and status updates.
         jdbc.execute("ALTER TABLE stock_purchase_queues ADD CONSTRAINT simulated_failure CHECK (last_processed_no = 0)");
         try {
-            assertThatThrownBy(worker::processNext).isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(this::step).isInstanceOf(DataIntegrityViolationException.class);
             assertThat(queueState()).containsExactly(2L, 2L, 2L, 0L);
             assertThat(status(a, 1)).isEqualTo("PENDING");
             assertThat(status(b, 2)).isEqualTo("PENDING");
         } finally {
             jdbc.execute("ALTER TABLE stock_purchase_queues DROP CONSTRAINT simulated_failure");
         }
-        assertThat(worker.processNext()).isTrue();
+        jdbc.update("UPDATE purchase_requests SET next_delivery_at = '-infinity' WHERE stock_id = 1 AND ticket_no = 1");
+        assertThat(step()).isTrue();
         assertThat(status(a, 1)).isEqualTo("SUCCESS");
         assertThat(status(b, 2)).isEqualTo("PENDING");
         assertThat(queueState()).containsExactly(1L, 2L, 2L, 1L);
@@ -164,14 +180,14 @@ class PurchaseFlowTest {
             held.setAutoCommit(false);
             try (var statement = held.createStatement()) {
                 statement.execute("SELECT stock_id FROM stock_purchase_queues WHERE stock_id = 1 FOR UPDATE");
-                assertThat(executor.submit(worker::processNext).get(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(executor.submit(this::step).get(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(status(one, 7)).isEqualTo("PENDING");
                 assertThat(status(two.getHeader("Location"), 7)).isEqualTo("SUCCESS");
             } finally {
                 held.rollback();
             }
         }
-        assertThat(worker.processNext()).isTrue();
+        assertThat(step()).isTrue();
         assertThat(status(one, 7)).isEqualTo("SUCCESS");
     }
 
@@ -240,7 +256,7 @@ class PurchaseFlowTest {
         UUID key = UUID.randomUUID();
         Response accepted = submit(1, 7, key);
         assertThat(accepted.statusCode()).isEqualTo(202);
-        assertThat(worker.processNext()).isTrue();
+        assertThat(step()).isTrue();
         Response replay = submit(1, 7, key);
         assertThat(replay.statusCode()).isEqualTo(200);
         assertThat(replay.getHeader("Location")).isEqualTo(accepted.getHeader("Location"));

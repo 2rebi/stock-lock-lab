@@ -14,7 +14,12 @@ class PurchaseWorkerSchedule {
     }
 
     @Scheduled(fixedDelayString = "${purchase.worker.delay-ms:250}")
-    public void pollDatabase() {
-        worker.processNext();
+    public void publish() {
+        worker.publishNext();
+    }
+
+    @Scheduled(fixedDelayString = "${purchase.worker.delay-ms:250}")
+    public void consume() {
+        worker.consumeNext();
     }
 }

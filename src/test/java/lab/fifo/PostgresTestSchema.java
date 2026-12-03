@@ -12,6 +12,8 @@ class PostgresTestSchema {
 
     void configureDatabase(DynamicPropertyRegistry properties) throws Exception {
         execute("CREATE SCHEMA " + schema);
+        properties.add("purchase.queue.name", () -> schema);
+        properties.add("purchase.queue.expires-ms", () -> 600_000);
         properties.add("spring.datasource.hikari.schema", () -> schema);
     }
 

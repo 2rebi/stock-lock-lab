@@ -1,4 +1,4 @@
-name: stock-fifo-example
+name: stock-fifo-rabbitmq
 services:
   db:
     image: postgres:19.0-trixie
@@ -15,5 +15,21 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  rabbitmq:
+    image: rabbitmq:4.4.1-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${FIFO_RABBITMQ_USER:-stock_fifo}
+      RABBITMQ_DEFAULT_PASS: ${FIFO_RABBITMQ_PASSWORD:-stock_fifo}
+    ports:
+      - "127.0.0.1:${FIFO_RABBITMQ_PORT:-55672}:5672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 volumes:
+  rabbitmq-data:
   fifo-data:
