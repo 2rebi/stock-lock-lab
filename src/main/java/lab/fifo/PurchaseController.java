@@ -29,6 +29,10 @@ class PurchaseController {
             @RequestHeader("X-Buyer-Id") long buyerId, @RequestHeader("Idempotency-Key") String key) {
         requireBuyer(buyerId);
         PurchaseReceipt receipt = requests.submit(stockId, buyerId, parseUuid(key));
+        return submissionResponse(receipt);
+    }
+
+    static ResponseEntity<PurchaseReceipt> submissionResponse(PurchaseReceipt receipt) {
         HttpStatus status = receipt.status() == PurchaseReceipt.Status.PENDING ? HttpStatus.ACCEPTED : HttpStatus.OK;
         return ResponseEntity.status(status).location(URI.create("/purchase-requests/" + receipt.requestId()))
                 .cacheControl(CacheControl.noStore()).body(receipt);
@@ -43,14 +47,14 @@ class PurchaseController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(receipt);
     }
 
-    private static UUID parseUuid(String value) {
+    static UUID parseUuid(String value) {
         if (!UUID_FORMAT.matcher(value).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
         return UUID.fromString(value);
     }
 
-    private static void requireBuyer(long buyerId) {
+    static void requireBuyer(long buyerId) {
         if (buyerId <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
