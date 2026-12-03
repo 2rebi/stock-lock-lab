@@ -1,0 +1,8 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:${FIFO_DB_PORT:55439}/stock_fifo
+    username: stock_fifo
+    password: stock_fifo
+  sql:
+    init:
+      mode: always

@@ -1,0 +1,19 @@
+name: stock-fifo-example
+services:
+  db:
+    image: postgres:19.0-trixie
+    environment:
+      POSTGRES_DB: stock_fifo
+      POSTGRES_USER: stock_fifo
+      POSTGRES_PASSWORD: stock_fifo
+    ports:
+      - "127.0.0.1:${FIFO_DB_PORT:-55439}:5432"
+    volumes:
+      - fifo-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stock_fifo -d stock_fifo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  fifo-data:
