@@ -1,8 +1,18 @@
-# PostgreSQL 접수번호로 선착순 구매하기
+# PostgreSQL 테이블 대기열과 폴링으로 선착순 구매하기
 
 재고가 두 개 남았을 때 1번과 2번 고객이 구매하고 3번 고객이 품절 안내를 받아야 합니다. 세 사람 중 아무나 두 사람만 성공해도 재고는 0이 됩니다. 이 예제에서는 누가 성공했는지까지 확인합니다.
 
 `example/postgres-fifo-polling`은 완성된 독립 예제입니다. 같은 상품에서 서버가 접수 트랜잭션을 커밋한 순서로 번호를 확정합니다. 두 사람이 동시에 눌렀다면 먼저 번호를 확정한 쪽이 앞섭니다. HTTP 응답이 화면에 도착하는 차례는 서로 바뀔 수 있습니다.
+
+## 다른 답안 고르기
+
+표에서 행을 바꾸면 요청을 전달하는 대기열이, 열을 바꾸면 고객이 결과를 받는 방법이 달라집니다. 각 브랜치에는 실행할 코드와 테스트가 모두 들어 있습니다.
+
+| 대기열 | 주기적으로 결과 조회 | SSE로 상태 수신 | 구매 HTTP 응답을 열어 두기 |
+|---|---|---|---|
+| PostgreSQL 단독 | `example/postgres-fifo-polling` | `example/postgres-fifo-sse` | `example/postgres-fifo-wait` |
+| PostgreSQL + Redis | `example/redis-fifo-polling` | `example/redis-fifo-sse` | `example/redis-fifo-wait` |
+| PostgreSQL + RabbitMQ | `example/rabbitmq-fifo-polling` | `example/rabbitmq-fifo-sse` | `example/rabbitmq-fifo-wait` |
 
 ## 시작하기
 
@@ -17,9 +27,11 @@ docker compose up -d --wait
 
 서버는 기본 `http://localhost:8080`에서 요청을 받습니다. DB는 `127.0.0.1:55439/stock_fifo`에 열리며 실습용 사용자 이름과 비밀번호는 모두 `stock_fifo`입니다. 포트가 겹치면 같은 터미널에서 `export FIFO_DB_PORT=55440` 후 Compose와 Gradle을 실행하세요. API 포트는 `SERVER_PORT`로 바꿀 수 있습니다.
 
-새 DB에는 상품 1과 재고 2개가 있습니다. 요청과 결과는 Compose 볼륨에 저장되므로 앱이나 DB를 재시작해도 이어집니다. 마치면 `docker compose down`으로 종료하세요. `docker compose down -v`는 이 예제 DB의 접수 기록과 재고까지 지웁니다.
+다른 답안을 실행할 때는 현재 브랜치에서 먼저 `docker compose down`으로 포트를 비워 주세요.
 
-## 구매 접수와 결과 조회
+새 DB에는 상품 1과 재고 2개가 있습니다. 요청과 결과는 Compose 볼륨에 저장되므로 앱이나 DB를 재시작해도 이어집니다. 마치면 `docker compose down`으로 종료하세요. `docker compose down -v`는 현재 Compose 프로젝트의 볼륨을 삭제합니다. 처음 상태로 되돌리고 싶을 때만 사용하세요.
+
+## 구매 접수와 공통 조회 API
 
 다른 터미널에서 구매를 접수합니다. 아래는 고객 7이 상품 1을 하나 구매하는 예입니다.
 
@@ -50,6 +62,17 @@ curl -i http://localhost:8080/purchase-requests/9cb4e166-b805-4f54-a043-4c07e291
 | 없는 상품에 접수하거나 다른 고객·없는 요청을 조회 | `404` |
 | 필수 헤더 누락, 잘못된 UUID, 잘못된 고객 번호 | `400` |
 
+다음은 POSIX 셸과 `curl`로 1초 간격으로 조회하는 예입니다. 같은 터미널에서 `LOCATION`에 접수 응답의 경로를 넣으세요. 이 예시는 JSON 본문에서 상태를 읽기 위해 `jq`를 사용합니다.
+
+~~~sh
+LOCATION=/purchase-requests/9cb4e166-b805-4f54-a043-4c07e29159aa
+while result=$(curl -fsS -H 'X-Buyer-Id: 7' "http://localhost:8080$LOCATION"); do
+  echo "$result"
+  [ "$(echo "$result" | jq -r '.status')" = PENDING ] || break
+  sleep 1
+done
+~~~
+
 `X-Buyer-Id`는 수강생이 여러 고객을 직접 재현하기 위한 양의 정수입니다. 운영 서비스에서는 인증된 사용자 ID를 사용하세요.
 
 ## 번호와 재고가 함께 맞는 이유
@@ -66,15 +89,40 @@ curl -i http://localhost:8080/purchase-requests/9cb4e166-b805-4f54-a043-4c07e291
 
 [테이블 제약](src/main/resources/schema.sql) · [접수와 중복 확인](src/main/java/lab/fifo/PurchaseRequests.java) · [다음 번호 처리](src/main/java/lab/fifo/PurchaseWorker.java)
 
-## 눈으로 확인하기
+`purchase_requests`의 대기 행들이 실제 작업 대기열입니다. 발급 번호와 처리 번호는 PostgreSQL에 함께 남습니다. 워커는 트랜잭션이 커밋된 다음에만 다음 번호로 넘어갑니다. [PostgreSQL 행 잠금과 SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html)
 
-새 DB에서 `PURCHASE_WORKER_ENABLED=false ./gradlew bootRun`으로 시작합니다. 고객 1·2·3이 각자 한 번 구매하도록 접수하고, 고객 2는 같은 키로 한 번 더 접수해 보세요. 세 고객은 각각 1·2·3번을 받고, 고객 2의 재요청에도 2번이 돌아옵니다. 서버를 Ctrl+C로 종료한 다음 `./gradlew bootRun`으로 다시 시작하세요. 기본 워커가 대기 중인 요청을 처리합니다.
+## 재고 두 개에 세 사람이 접수하면
 
-세 고객의 조회 주소에서 각각 `SUCCESS`, `SUCCESS`, `SOLD_OUT`이 나오는지 확인하세요. 아래 쿼리로 최종 재고 0개, 발급 번호 3, 처리 번호 3도 확인할 수 있습니다.
+앞에서 상품 1을 구매했어도 이 예제는 그대로 따라 할 수 있습니다. 실행 중인 앱을 Ctrl+C로 끝낸 뒤 같은 터미널에서 워커를 끄고 다시 시작하세요. PostgreSQL은 계속 실행해 두세요.
 
 ~~~sh
-docker compose exec db psql -U stock_fifo -d stock_fifo -c \
-  'SELECT s.quantity, q.last_issued_no, q.last_processed_no FROM stocks s JOIN stock_purchase_queues q ON q.stock_id = s.id WHERE s.id = 1'
+PURCHASE_WORKER_ENABLED=false ./gradlew bootRun
+~~~
+
+다른 터미널에서 재고 두 개짜리 실습 상품을 하나 만듭니다. 아래 명령이 새 상품 번호를 `STOCK_ID`에 저장합니다. 같은 터미널에서 고객 1, 2, 3이 차례로 접수하고 고객 2가 같은 키로 다시 요청합니다.
+
+~~~sh
+STOCK_ID=$(docker compose exec -T db psql -XAtq -v ON_ERROR_STOP=1 -U stock_fifo -d stock_fifo -c '
+  WITH product AS (
+    INSERT INTO stocks (id, quantity) SELECT max(id) + 1, 2 FROM stocks RETURNING id
+  )
+  INSERT INTO stock_purchase_queues (stock_id) SELECT id FROM product RETURNING stock_id')
+for buyer in 1 2 3 2; do
+  curl -fsS -X POST "http://localhost:8080/stocks/$STOCK_ID/purchase-requests" \
+    -H "X-Buyer-Id: $buyer" \
+    -H "Idempotency-Key: 00000000-0000-4000-8000-00000000000$buyer"
+  echo
+done
+~~~
+
+네 응답의 `ticketNo`는 차례로 1, 2, 3, 2입니다. 고객 2의 두 응답에는 같은 `requestId`가 들어갑니다. 서버를 Ctrl+C로 종료한 뒤 `./gradlew bootRun`으로 다시 시작하세요. 워커가 대기 건을 처리하면 아래 쿼리에서 1·2번은 `SUCCESS`, 3번은 `SOLD_OUT`이 됩니다. 최종 재고는 0, 마지막 발급 번호와 처리 번호는 모두 3입니다.
+
+~~~sh
+docker compose exec -T db psql -U stock_fifo -d stock_fifo -c "
+  SELECT r.ticket_no, r.buyer_id, r.status, s.quantity, q.last_issued_no, q.last_processed_no
+  FROM purchase_requests r JOIN stocks s ON s.id = r.stock_id
+  JOIN stock_purchase_queues q ON q.stock_id = r.stock_id
+  WHERE r.stock_id = $STOCK_ID ORDER BY r.ticket_no"
 ~~~
 
 ## 자동 테스트
@@ -83,3 +131,5 @@ docker compose exec db psql -U stock_fifo -d stock_fifo -c \
 
 - [구매 흐름 테스트](src/test/java/lab/fifo/PurchaseFlowTest.java)에서 동시 중복 접수, 8건 동시 접수와 여러 워커의 선착순, 품절 후 재전송, 다른 고객의 조회, 다른 상품의 독립 처리를 검증합니다. 워커의 마지막 SQL을 강제로 실패시켜 재고와 요청 상태가 함께 롤백되는지도 확인합니다.
 - [자동 워커 테스트](src/test/java/lab/fifo/ScheduledPurchaseTest.java)는 기본 스케줄러를 켠 상태에서 API에 요청을 보내고, 결과가 `SUCCESS`가 될 때까지 HTTP로 폴링합니다.
+
+이 브랜치는 PostgreSQL 19.0에서 `./gradlew clean test bootJar`로 검증했습니다. 테스트 11개가 통과했고, 빌드한 JAR로 README의 폴링 예제를 실행해 `SUCCESS` 응답과 재고 1개 차감을 확인했습니다.
