@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:stock_lab;LOCK_TIMEOUT=20000
+    username: sa
+    password: ""

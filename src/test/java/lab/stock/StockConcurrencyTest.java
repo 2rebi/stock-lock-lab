@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -25,12 +26,15 @@ import static io.restassured.config.HttpClientConfig.httpClientConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
+@ActiveProfiles("test")
 class StockConcurrencyTest {
 
     private static final long STOCK_ID = 1L;
     private static final int INITIAL_QUANTITY = 1;
     private static final long WAIT_SECONDS = 10;
     private static final String SCHEMA = "stock_lock_lab_" + UUID.randomUUID().toString().replace("-", "");
+
+    private static final boolean MYSQL = "mysql".equals(System.getProperty("stock.db"));
 
     @Autowired
     private StockRepository stocks;
@@ -40,12 +44,13 @@ class StockConcurrencyTest {
 
     @DynamicPropertySource
     static void useFreshSchema(DynamicPropertyRegistry properties) {
-        properties.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        String namespace = MYSQL ? "default_catalog" : "default_schema";
+        properties.add("spring.jpa.properties.hibernate." + namespace, () -> SCHEMA);
     }
 
     @AfterAll
     static void dropRunSchema(@Autowired JdbcTemplate jdbc) {
-        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + (MYSQL ? "" : " CASCADE"));
     }
 
     @Test
