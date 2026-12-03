@@ -18,6 +18,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     runtimeOnly 'org.postgresql:postgresql'
+    runtimeOnly 'com.h2database:h2'
+    runtimeOnly 'com.mysql:mysql-connector-j'
 
     testImplementation 'io.rest-assured:rest-assured:6.3.0'
     testImplementation 'org.springframework.boot:spring-boot-test'
@@ -27,8 +29,29 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// 기존 실습처럼 JDBC URL만 지정한 경우에도 해당 DB의 잠금 대기를 조회한다.
+def jdbcDatabase = providers.environmentVariable('SPRING_DATASOURCE_URL').map { url ->
+    def parts = url.split(':', 3)
+    if (parts.length != 3 || parts[0] != 'jdbc') {
+        throw new GradleException('SPRING_DATASOURCE_URL must be a JDBC URL.')
+    }
+    parts[1].toLowerCase(Locale.ROOT)
+}
+def db = providers.gradleProperty('db').map { it.toLowerCase(Locale.ROOT) }.orElse(jdbcDatabase).getOrElse('h2')
+if (!(db in ['h2', 'postgresql', 'mysql'])) {
+    throw new GradleException("Unknown database '${db}'. Use h2, postgresql, or mysql.")
+}
+if (jdbcDatabase.present && jdbcDatabase.get() != db) {
+    throw new GradleException("SPRING_DATASOURCE_URL must use jdbc:${db}: for the selected database.")
+}
+
+tasks.named('bootRun') {
+    systemProperty 'stock.db', db
+}
+
 tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'stock.db', db
     def scenario = providers.gradleProperty('scenario').get()
     if (!(scenario.toLowerCase(Locale.ROOT) in ['baseline', 'optimistic', 'pessimistic'])) {
         throw new GradleException("Unknown scenario '${scenario}'. Use baseline, optimistic, or pessimistic.")

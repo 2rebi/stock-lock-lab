@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:53306/stock_lab?connectTimeout=5000&socketTimeout=20000
+    username: stock_lab
+    password: stock_lab

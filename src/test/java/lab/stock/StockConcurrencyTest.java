@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -33,6 +34,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.equalTo;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
+@ActiveProfiles("test")
 class StockConcurrencyTest {
 
     private static final long STOCK_ID = 1L;
@@ -81,13 +83,12 @@ class StockConcurrencyTest {
 
             // The test holds the row until both requests reach their first locking statement.
             try {
-                int fixturePid = lockStockRow(fixture);
-                System.out.printf("[TEST] PostgreSQL backend %d temporarily holds the stock row%n", fixturePid);
+                long fixtureId = lockStockRow(fixture);
+                System.out.printf("[TEST] %s session %d holds the stock row%n", LabDatabase.SELECTED, fixtureId);
                 purchaseA = workers.submit(purchase);
                 purchaseB = workers.submit(purchase);
 
-                int firstWaiterPid = awaitWaitingQuery(fixturePid, expected.waitingSqlPrefix());
-                awaitWaitingQuery(firstWaiterPid, expected.waitingSqlPrefix());
+                awaitBothPurchases(fixtureId, expected.waitingSqlPrefix());
             } finally {
                 fixture.rollback();
             }
@@ -123,44 +124,37 @@ class StockConcurrencyTest {
         stocks.saveAndFlush(new Stock(STOCK_ID, INITIAL_QUANTITY));
     }
 
-    // 테스트가 재고 행을 잠시 잠가 두 구매 요청이 겹치게 하고, 잠금을 잡은 DB 세션의 PID를 반환한다.
-    private static int lockStockRow(Connection fixture) throws SQLException {
+    // 테스트가 재고 행을 잠시 잠가 두 구매 요청이 겹치게 하고, 잠금을 잡은 세션 ID를 반환한다.
+    private static long lockStockRow(Connection fixture) throws SQLException {
         try (var statement = fixture.prepareStatement(
-                "SELECT pg_backend_pid() FROM " + STOCKS + " WHERE id = ? FOR UPDATE")) {
+                "SELECT " + LabDatabase.SELECTED.sessionIdFunction + " FROM " + STOCKS + " WHERE id = ? FOR UPDATE")) {
             statement.setLong(1, STOCK_ID);
             statement.setQueryTimeout((int) WAIT_SECONDS);
             try (var rows = statement.executeQuery()) {
                 assertThat(rows.next()).as("Test stock exists").isTrue();
-                return rows.getInt(1);
+                return rows.getLong(1);
             }
         }
     }
 
-    // 지정한 세션에 막힌 구매 요청이 예상한 SQL에서 대기하는지 확인하고, 대기 세션의 PID를 반환한다.
-    private int awaitWaitingQuery(int blockerPid, String waitingSqlPrefix) throws InterruptedException {
+    // DB에 따라 두 요청이 같은 세션에서 막히거나, 앞서 대기 중인 세션 뒤에 줄을 선다.
+    private void awaitBothPurchases(long fixtureId, String waitingSqlPrefix) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
         do {
-            List<WaitingQuery> waiting = jdbc.query("""
-                    SELECT pid, query
-                    FROM pg_stat_activity
-                    WHERE datname = current_database()
-                      AND wait_event_type = 'Lock'
-                      AND strpos(query, ?) > 0
-                      AND ? = ANY(pg_blocking_pids(pid))
-                    """, (row, index) -> new WaitingQuery(row.getInt("pid"), row.getString("query")), STOCKS, blockerPid);
-
-            if (!waiting.isEmpty()) {
-                assertThat(waiting).hasSize(1);
-                WaitingQuery query = waiting.getFirst();
-                System.out.printf("[DB] PostgreSQL backend %d waits for %d: %s%n",
-                        query.pid(), blockerPid, query.sql());
-                assertThat(query.sql()).as("SQL waiting for the stock row")
-                        .startsWith(waitingSqlPrefix);
-                return query.pid();
+            var waits = LabDatabase.SELECTED.lockWaits(jdbc, STOCKS);
+            if (waits.stream().map(LabDatabase.LockWait::waiter).distinct().count() == 2) {
+                assertThat(waits).extracting(LabDatabase.LockWait::blocker).contains(fixtureId);
+                for (var wait : waits) {
+                    System.out.printf("[DB] %s session %d waits for %d: %s%n",
+                            LabDatabase.SELECTED, wait.waiter(), wait.blocker(), wait.sql());
+                    assertThat(wait.sql().toLowerCase(Locale.ROOT)).as("SQL waiting for the stock row")
+                            .startsWith(waitingSqlPrefix);
+                }
+                return;
             }
             Thread.sleep(25);
         } while (System.nanoTime() < deadline);
-        throw new AssertionError("PostgreSQL did not report a purchase waiting for backend " + blockerPid);
+        throw new AssertionError(LabDatabase.SELECTED + " did not report both purchases waiting on " + STOCKS);
     }
 
     // HTTP 응답을 검증하고, 실제 재고를 초기 재고에서 성공 건수를 뺀 값과 비교한다.
@@ -203,16 +197,15 @@ class StockConcurrencyTest {
     // 실행마다 별도 스키마를 사용해 다른 테스트 실행의 재고 데이터와 겹치지 않게 한다.
     @DynamicPropertySource
     static void useFreshSchema(DynamicPropertyRegistry properties) {
-        properties.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        String namespace = LabDatabase.SELECTED == LabDatabase.MYSQL ? "default_catalog" : "default_schema";
+        properties.add("spring.jpa.properties.hibernate." + namespace, () -> SCHEMA);
     }
 
     // 모든 테스트가 끝나면 이번 실행에서 만들었던 스키마를 삭제한다.
     @AfterAll
     static void dropRunSchema(@Autowired JdbcTemplate jdbc) {
-        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
-    }
-
-    private record WaitingQuery(int pid, String sql) {
+        String cascade = LabDatabase.SELECTED == LabDatabase.MYSQL ? "" : " CASCADE";
+        jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + cascade);
     }
 
     private record ExpectedPurchase(String waitingSqlPrefix, int status, String code) {

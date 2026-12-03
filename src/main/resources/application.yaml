@@ -1,0 +1,3 @@
+spring:
+  config:
+    import: "classpath:db/${stock.db:h2}.yaml"
