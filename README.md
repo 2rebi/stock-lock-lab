@@ -4,6 +4,18 @@
 
 이 브랜치에는 비관적 잠금 풀이가 들어 있습니다. 아래에서 DB를 고른 뒤 `./gradlew test`로 풀이를 확인하세요. 직접 구현할 때는 ‘30분 실습’ 순서를 따라가세요.
 
+## main에서 실습 시작하기
+
+Java 21과 저장소 접근 권한을 준비하세요. 다음 세 줄을 실행하면 기본 브랜치 `main`에서 H2로 잠금 적용 전의 두 구매를 재현합니다.
+
+```sh
+git clone https://github.com/2rebi/stock-lock-lab.git
+cd stock-lock-lab
+./gradlew test -Pscenario=baseline
+```
+
+Windows PowerShell에서는 마지막 줄을 `.\gradlew.bat test -Pscenario=baseline`으로 실행하세요. 출력에서 두 고객의 HTTP 응답과 마지막 `[BASELINE]` 줄을 찾아 첫 실습에 사용하세요.
+
 ## 실습할 DB 고르기
 
 이 실습은 Java 21과 Spring Boot 4.0.10을 사용합니다. 기본 DB인 H2로 시작하려면 프로젝트 디렉터리에서 `./gradlew test`를 실행하세요. MySQL이나 PostgreSQL을 쓰려면 Docker Compose 2.20.3 이상을 준비하고 같은 터미널에서 `LAB_DB`를 설정하세요.
@@ -58,20 +70,16 @@ Gradle은 DB 종류를 고를 때 `-Pdb`, `LAB_DB`, JDBC URL 순서로 확인하
 
 ## 30분 실습
 
-낙관적 잠금과 비관적 잠금은 각각 `starter` 태그에서 시작하세요. 이전에 저장소를 복제했다면 먼저 `git fetch origin +refs/tags/starter:refs/tags/starter`로 로컬 태그를 갱신하세요.
-
-```sh
-git switch --detach starter
-```
+첫 단계에는 클론 직후 `main`에서 얻은 기본 로그를 사용하세요. 이어서 두 풀이 브랜치를 각각 `main`에서 만드세요. 첫 번째 풀이의 변경은 해당 브랜치에 커밋한 뒤 두 번째 풀이를 시작합니다.
 
 | 시간 | 할 일 | 확인할 점 |
 |---|---|---|
-| 6분 | `./gradlew test -Pscenario=baseline`을 실행합니다. | 두 요청 모두 재고 1을 읽고 성공합니다. 실제 재고는 몇 개 줄었나요? |
-| 9분 | `git switch -c exercise/optimistic starter`로 시작해 [`Stock`](src/main/java/lab/stock/Stock.java)의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | 한 요청이 버전 충돌로 롤백됩니다. 성공은 1건이고 최종 재고는 0인가요? |
-| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic starter`를 실행합니다. [`StockRepository`](src/main/java/lab/stock/StockRepository.java)의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | 잠금을 기다린 요청이 재고 0을 읽는 시점을 찾으세요. 이 요청은 왜 품절로 끝날까요? |
+| 6분 | `main`에서 실행한 `baseline` 로그를 읽습니다. | 두 요청 모두 재고 1을 읽고 성공합니다. 실제 재고는 몇 개 줄었나요? |
+| 9분 | `git switch -c exercise/optimistic main`로 시작해 [`Stock`](src/main/java/lab/stock/Stock.java)의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | 한 요청이 버전 충돌로 롤백됩니다. 성공은 1건이고 최종 재고는 0인가요? |
+| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic main`를 실행합니다. [`StockRepository`](src/main/java/lab/stock/StockRepository.java)의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | 잠금을 기다린 요청이 재고 0을 읽는 시점을 찾으세요. 이 요청은 왜 품절로 끝날까요? |
 | 6분 | 세 실행 결과를 기록합니다. | 성공·실패 건수와 실패 이유를 비교하세요. 초기 재고에서 성공 건수를 빼면 최종 재고와 일치하나요? |
 
-`starter`에서 만든 실습 브랜치에서는 `StockConcurrencyTest`가 두 요청의 실행 순서를 맞춥니다. 로그의 `expected_stock`은 초기 재고에서 **보고된 성공 건수**를 뺀 값입니다. 잠금 적용 전에는 재고가 하나인데 두 요청이 모두 성공해야 테스트가 통과합니다. 이때 `consistent`가 `false`인 이유는 재고가 하나만 줄었기 때문입니다.
+`main`에서 만든 실습 브랜치에서는 `StockConcurrencyTest`가 두 요청의 실행 순서를 맞춥니다. 로그의 `expected_stock`은 초기 재고에서 **보고된 성공 건수**를 뺀 값입니다. 잠금 적용 전에는 재고가 하나인데 두 요청이 모두 성공해야 테스트가 통과합니다. 이때 `consistent`가 `false`인 이유는 재고가 하나만 줄었기 때문입니다.
 
 | 시나리오 | 성공 | 실패 | 최종 재고 | `expected_stock` | `consistent` | 로그에서 찾을 증거 |
 |---|---:|---:|---:|---:|---|---|
