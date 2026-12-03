@@ -25,7 +25,8 @@ enum LabDatabase {
             WHERE LOCATE(?, waiter.processlist_info) > 0
             """);
 
-    static final LabDatabase SELECTED = valueOf(System.getProperty("stock.db", "h2").toUpperCase(Locale.ROOT));
+    static final LabDatabase SELECTED = valueOf(
+            System.getProperty("stock.db", System.getenv().getOrDefault("LAB_DB", "h2")).toUpperCase(Locale.ROOT));
     final String sessionIdFunction;
     private final String waitsSql;
 
