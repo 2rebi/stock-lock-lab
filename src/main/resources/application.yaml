@@ -1,4 +1,9 @@
 spring:
+  data:
+    redis:
+      port: ${FIFO_REDIS_PORT:56379}
+      timeout: 2s
+      connect-timeout: 2s
   datasource:
     url: jdbc:postgresql://127.0.0.1:${FIFO_DB_PORT:55439}/stock_fifo
     username: stock_fifo

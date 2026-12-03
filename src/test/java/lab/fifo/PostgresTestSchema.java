@@ -12,6 +12,7 @@ class PostgresTestSchema {
 
     void configureDatabase(DynamicPropertyRegistry properties) throws Exception {
         execute("CREATE SCHEMA " + schema);
+        properties.add("purchase.queue.name", () -> schema);
         properties.add("spring.datasource.hikari.schema", () -> schema);
     }
 

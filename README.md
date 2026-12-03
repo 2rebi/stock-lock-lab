@@ -1,8 +1,10 @@
-# PostgreSQL 테이블 대기열과 폴링으로 선착순 구매하기
+# Redis List 대기열과 폴링으로 선착순 구매하기
 
 재고가 두 개 남았을 때 1번과 2번 고객이 구매하고 3번 고객이 품절 안내를 받아야 합니다. 세 사람 중 아무나 두 사람만 성공해도 재고는 0이 됩니다. 이 예제에서는 누가 성공했는지까지 확인합니다.
 
-`example/postgres-fifo-polling`은 완성된 독립 예제입니다. 같은 상품에서 서버가 접수 트랜잭션을 커밋한 순서로 번호를 확정합니다. 두 사람이 동시에 눌렀다면 먼저 번호를 확정한 쪽이 앞섭니다. HTTP 응답이 화면에 도착하는 차례는 서로 바뀔 수 있습니다.
+`example/redis-fifo-polling`은 완성된 독립 예제입니다. 같은 상품에서 서버가 접수 트랜잭션을 커밋한 순서로 번호를 확정합니다. 두 사람이 동시에 눌렀다면 먼저 번호를 확정한 쪽이 앞섭니다. HTTP 응답이 화면에 도착하는 차례는 서로 바뀔 수 있습니다.
+
+접수번호는 PostgreSQL이 발급하고, 워커는 Redis List에서 메시지를 꺼내 재고를 처리합니다. 브로커 전달 순서가 뒤바뀌거나 같은 메시지가 다시 와도 앞번호의 구매 결과가 먼저 확정됩니다.
 
 ## 다른 답안 고르기
 
@@ -16,10 +18,10 @@
 
 ## 시작하기
 
-Java 21과 Docker Compose가 필요합니다. Spring Boot 4.0.10, Gradle Wrapper 8.14.3, PostgreSQL 19.0을 사용합니다.
+Java 21과 Docker Compose가 필요합니다. Spring Boot 4.0.10과 Gradle Wrapper 8.14.3을 사용합니다. Compose가 PostgreSQL 19.0과 Redis 8.12.0을 함께 시작합니다.
 
 ~~~sh
-git switch example/postgres-fifo-polling
+git switch example/redis-fifo-polling
 docker compose up -d --wait
 ./gradlew test
 ./gradlew bootRun
@@ -84,16 +86,35 @@ done
 | `purchase_requests` | 접수 UUID, 상품과 고객, 재시도 키, 상품별 접수번호, 상태와 시각 |
 
 1. **접수** — API가 상품의 대기열 행에 `FOR UPDATE` 잠금을 잡고 중복 키를 확인합니다. 새 요청이면 번호 발급과 `PENDING` 저장을 한 트랜잭션에 커밋하고 `202`를 응답합니다. 발급 번호가 늘어난 뒤 요청 저장에 실패하면 둘 다 롤백됩니다.
-2. **처리** — 워커는 각 상품에서 `last_processed_no + 1`번만 후보로 삼습니다. 다른 워커가 처리 중인 **상품 행**은 `FOR UPDATE OF q SKIP LOCKED`로 건너뛸 수 있습니다. 같은 상품의 다음 고객이 앞 고객을 추월할 수는 없습니다.
-3. **확정** — 한 트랜잭션에서 재고가 있을 때만 한 개를 차감하고, 요청 결과와 처리 번호를 기록합니다. 커밋 전에 실패하면 같은 번호가 대기 상태로 남습니다. 커밋 후 재시작하면 다음 번호부터 처리합니다.
+2. **브로커에 전달** — 접수 행은 워커가 전달할 작업 기록(outbox)이기도 합니다. 발행기는 각 상품의 `last_processed_no + 1` 요청 하나만 골라 다음 재전송 시각을 예약하고 커밋합니다. 그다음 브로커에 상품, 접수번호, 요청 UUID를 보냅니다. 브로커가 멈춰도 구매는 DB에 접수됩니다. 발행기가 예약 직후 꺼지거나 메시지가 사라져도 요청이 대기 중이면 다시 보냅니다. 재전송 간격은 기본 2초이며 `PURCHASE_QUEUE_REDELIVERY_MS`로 조절합니다.
+3. **재고 확정** — 소비자는 브로커에서 꺼낸 메시지로 상품 대기열 행을 잠급니다. 현재 처리할 번호와 요청 UUID가 모두 맞을 때만 재고 차감, 결과, 처리 번호를 한 트랜잭션으로 기록합니다. 오래된 메시지나 아직 차례가 오지 않은 번호는 재고를 바꾸지 않습니다. 실제 차례가 오면 DB의 접수 행에서 다시 전송할 수 있습니다.
+4. **동시 실행** — 서로 다른 상품은 독립적으로 진행합니다. 같은 상품에서는 앞번호의 결과가 커밋돼야 뒷번호가 발행 대상이 됩니다. 동일 메시지가 두 번 전달될 수 있지만 두 번째 소비 시 처리 번호를 다시 확인하므로 재고는 한 번만 줄어듭니다. 응답을 받는 순서나 모든 상품에 걸친 전역 순서는 보장 범위 밖입니다.
 
-[테이블 제약](src/main/resources/schema.sql) · [접수와 중복 확인](src/main/java/lab/fifo/PurchaseRequests.java) · [다음 번호 처리](src/main/java/lab/fifo/PurchaseWorker.java)
+[접수](src/main/java/lab/fifo/PurchaseRequests.java) · [전송 예약](src/main/java/lab/fifo/TicketOutbox.java) · [소비 후 확정](src/main/java/lab/fifo/TicketSettlement.java)
 
-`purchase_requests`의 대기 행들이 실제 작업 대기열입니다. 발급 번호와 처리 번호는 PostgreSQL에 함께 남습니다. 워커는 트랜잭션이 커밋된 다음에만 다음 번호로 넘어갑니다. [PostgreSQL 행 잠금과 SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html)
+## Redis List로 구매 요청 전달하기
+
+PostgreSQL 릴레이는 상품마다 아직 처리되지 않은 맨 앞 접수 건을 Redis에 보냅니다. `RedisTicketTransport`는 `{stock-fifo}:ready` 리스트의 오른쪽에 표를 넣고(`RPUSH`) 왼쪽에서 꺼냅니다(`LPOP`). 표에는 상품 ID, 접수 번호, 요청 UUID가 들어 있습니다. 잔여 재고와 구매 결과는 PostgreSQL에서 확인합니다.
+
+릴레이가 같은 표를 여러 번 발행할 수 있어 `{stock-fifo}:queued` 집합에 현재 대기 중인 표를 기록합니다. 발행 스크립트는 집합에 새로 추가된 표만 리스트에 넣습니다. 소비 스크립트는 맨 앞의 표 한 장을 꺼내면서 집합에서도 지웁니다. 두 스크립트가 각각 Redis에서 원자적으로 실행되므로 여러 프로세스가 접근해도 대기 중인 표의 위치가 바뀌지 않습니다. 마지막 표를 꺼내면 두 키도 사라집니다. [Redis의 Lua 스크립트 실행](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+
+워커가 표를 꺼낸 직후 멈추면 Redis 리스트에서 그 표는 이미 빠져 있습니다. 구매 처리 트랜잭션이 커밋되기 전이므로 PostgreSQL에는 아직 같은 표가 남고, 릴레이가 다시 보냅니다. 재전송이 첫 처리와 겹쳐도 워커는 DB 트랜잭션 안에서 처리 대상과 순번을 다시 확인합니다. Redis 볼륨은 AOF를 매초 디스크에 동기화합니다. Redis 재시작으로 최근 메시지가 유실된 경우에도 PostgreSQL에 남아 있는 접수 건에서 복구합니다. [Redis AOF 영속성](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+
+호스트에서 실행하는 앱은 기본값 `localhost:56379`로 연결합니다. Compose가 공개하는 포트를 바꿀 때는 `FIFO_REDIS_PORT`를 지정합니다. Compose 안에서 실행하려면 `SPRING_DATA_REDIS_HOST=redis`, `SPRING_DATA_REDIS_PORT=6379`를 사용합니다. 테스트를 별도로 실행할 때는 `SPRING_DATA_REDIS_PORT`로 실제 포트를 지정할 수 있습니다. 연결과 명령에 적용할 제한 시간은 각각 `spring.data.redis.connect-timeout`, `spring.data.redis.timeout`이며 예제 설정값은 둘 다 `2s`입니다.
+
+~~~sh
+docker compose exec redis redis-cli LRANGE '{stock-fifo}:ready' 0 -1
+~~~
+
+워커가 메시지를 가져가면 리스트는 금방 비게 됩니다. 이미 끝난 구매는 아래 SQL에서 확인하세요.
+
+## 브로커가 멈추면
+
+앱과 DB를 켜 둔 상태에서 `docker compose stop redis`를 실행하세요. 새 구매를 접수하면 `202 PENDING`과 조회 주소를 받습니다. 브로커에 연결할 수 없다는 워커 로그가 찍혀도 접수 행은 DB에 남습니다. `docker compose start redis`로 다시 켜면 먼저 접수한 번호부터 결과가 확정됩니다.
 
 ## 재고 두 개에 세 사람이 접수하면
 
-앞에서 상품 1을 구매했어도 이 예제는 그대로 따라 할 수 있습니다. 실행 중인 앱을 Ctrl+C로 끝낸 뒤 같은 터미널에서 워커를 끄고 다시 시작하세요. PostgreSQL은 계속 실행해 두세요.
+앞에서 상품 1을 구매했어도 이 예제는 그대로 따라 할 수 있습니다. 실행 중인 앱을 Ctrl+C로 끝낸 뒤 같은 터미널에서 워커를 끄고 다시 시작하세요. DB와 브로커는 실행 상태로 둡니다.
 
 ~~~sh
 PURCHASE_WORKER_ENABLED=false ./gradlew bootRun
@@ -127,9 +148,11 @@ docker compose exec -T db psql -U stock_fifo -d stock_fifo -c "
 
 ## 자동 테스트
 
-`./gradlew test`는 실제 PostgreSQL과 HTTP 서버를 사용합니다. 테스트마다 실습 데이터를 덮어쓰지 않도록 테스트 클래스별 임시 스키마를 만들고 종료 시 삭제합니다. 같은 DB에서 앱을 사용 중이어도 구매 기록은 보존됩니다.
+`./gradlew test`는 실제 PostgreSQL, Redis, HTTP 서버를 사용합니다. 테스트마다 실습 데이터를 덮어쓰지 않도록 테스트 클래스별 임시 스키마를 만들고 종료 시 삭제합니다. 같은 DB에서 앱을 사용 중이어도 구매 기록은 보존됩니다.
 
 - [구매 흐름 테스트](src/test/java/lab/fifo/PurchaseFlowTest.java)에서 동시 중복 접수, 8건 동시 접수와 여러 워커의 선착순, 품절 후 재전송, 다른 고객의 조회, 다른 상품의 독립 처리를 검증합니다. 워커의 마지막 SQL을 강제로 실패시켜 재고와 요청 상태가 함께 롤백되는지도 확인합니다.
 - [자동 워커 테스트](src/test/java/lab/fifo/ScheduledPurchaseTest.java)는 기본 스케줄러를 켠 상태에서 API에 요청을 보내고, 결과가 `SUCCESS`가 될 때까지 HTTP로 폴링합니다.
 
-이 브랜치는 PostgreSQL 19.0에서 `./gradlew clean test bootJar`로 검증했습니다. 테스트 11개가 통과했고, 빌드한 JAR로 README의 폴링 예제를 실행해 `SUCCESS` 응답과 재고 1개 차감을 확인했습니다.
+[브로커 장애와 재전송 테스트](src/test/java/lab/fifo/BrokerDeliveryTest.java)는 큐에서 메시지를 지운 뒤 재발행해 복구합니다. 늦게 온 중복 메시지와 아직 차례가 오지 않은 메시지가 재고에 미치는 영향도 확인합니다.
+
+이 브랜치는 PostgreSQL 19.0과 Redis 8.12.0에서 `./gradlew clean test bootJar`로 검증했습니다. 테스트 15개가 통과했고, 빌드한 JAR로 README의 폴링 예제를 실행해 `SUCCESS` 응답과 재고 1개 차감을 확인했습니다.

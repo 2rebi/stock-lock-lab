@@ -1,4 +1,4 @@
-name: stock-fifo-example
+name: stock-fifo-redis
 services:
   db:
     image: postgres:19.0-trixie
@@ -15,5 +15,18 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  redis:
+    image: redis:8.12.0-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:${FIFO_REDIS_PORT:-56379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
 volumes:
+  redis-data:
   fifo-data:

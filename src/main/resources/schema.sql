@@ -23,3 +23,6 @@ CREATE TABLE IF NOT EXISTS purchase_requests (
     UNIQUE (stock_id, buyer_id, idempotency_key),
     CHECK ((status = 'PENDING') = (completed_at IS NULL))
 );
+
+-- 대기 중인 접수 행이 outbox를 겸한다. 발행과 소비 사이에 중단돼도 여기에 다시 올 수 있다.
+ALTER TABLE purchase_requests ADD COLUMN IF NOT EXISTS next_delivery_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity';
