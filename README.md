@@ -40,17 +40,17 @@ docker compose up -d --wait
 
 ## 30분 실습
 
-세 DB를 지원하는 시작점은 `starter-multidb-v2` 태그입니다. 두 풀이 모두 이 태그에서 시작하세요.
+세 DB를 지원하는 시작점은 `starter` 태그입니다. 두 풀이 모두 이 태그에서 시작하세요. 이전에 저장소를 복제했다면 먼저 `git fetch origin +refs/tags/starter:refs/tags/starter`로 로컬 시작 태그를 갱신하세요.
 
 ```sh
-git switch --detach starter-multidb-v2
+git switch --detach starter
 ```
 
 | 시간 | 수행 내용 | 완료 조건 |
 |---|---|---|
 | 6분 | `./gradlew test -Pscenario=baseline`을 실행합니다. | 두 요청이 모두 재고 1을 읽고 성공하는 순서를 찾고, 실제 차감량을 계산합니다. |
-| 9분 | `git switch -c exercise/optimistic starter-multidb-v2`로 시작해 [`Stock`](src/main/java/lab/stock/Stock.java)의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | 한 요청이 버전 충돌로 롤백되고, 성공 1건과 최종 재고 0을 확인합니다. |
-| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic starter-multidb-v2`를 실행합니다. [`StockRepository`](src/main/java/lab/stock/StockRepository.java)의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | 한 요청이 DB에서 기다렸다가 재고 0을 읽고, 재고 부족으로 끝나는 것을 확인합니다. |
+| 9분 | `git switch -c exercise/optimistic starter`로 시작해 [`Stock`](src/main/java/lab/stock/Stock.java)의 TODO에 낙관적 잠금을 적용합니다. `./gradlew test -Pscenario=optimistic`으로 확인합니다. | 한 요청이 버전 충돌로 롤백되고, 성공 1건과 최종 재고 0을 확인합니다. |
+| 9분 | 첫 풀이를 실습 브랜치에 커밋한 뒤 `git switch -c exercise/pessimistic starter`를 실행합니다. [`StockRepository`](src/main/java/lab/stock/StockRepository.java)의 차감용 조회에 비관적 잠금을 적용하고 `./gradlew test -Pscenario=pessimistic`으로 확인합니다. | 한 요청이 DB에서 기다렸다가 재고 0을 읽고, 재고 부족으로 끝나는 것을 확인합니다. |
 | 6분 | 세 실행 결과를 기록합니다. | 성공·실패 건수, 실패 이유, 최종 재고, 업무 규칙 준수 여부를 설명할 수 있습니다. |
 
 시작점에서 분기한 실습 브랜치의 `StockConcurrencyTest`가 동시 실행을 제어합니다. 로그의 `expected_stock`은 초기 재고에서 **보고된 성공 건수**를 뺀 값입니다. 잠금 적용 전 테스트는 의도한 이상 현상을 재현했을 때 통과하므로, 업무 규칙 위반 여부는 `consistent`로 확인하세요.
