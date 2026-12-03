@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:19.0-trixie
+    environment:
+      POSTGRES_DB: stock_lab
+      POSTGRES_USER: stock_lab
+      POSTGRES_PASSWORD: stock_lab
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "stock_lab", "-d", "stock_lab"]
+      interval: 1s
+      timeout: 3s
+      retries: 20

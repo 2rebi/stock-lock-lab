@@ -34,7 +34,7 @@ class StockConcurrencyTest {
     private static final long WAIT_SECONDS = 10;
     private static final String SCHEMA = "stock_lock_lab_" + UUID.randomUUID().toString().replace("-", "");
 
-    private static final boolean MYSQL = "mysql".equals(System.getProperty("stock.db"));
+    private static final boolean MYSQL = "mysql".equals(System.getProperty("stock.db", System.getenv("LAB_DB")));
 
     @Autowired
     private StockRepository stocks;
