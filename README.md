@@ -29,9 +29,17 @@ docker compose up -d --wait
 
 서버는 기본 `http://localhost:8080`에서 요청을 받습니다. DB는 `127.0.0.1:55439/stock_fifo`에 열리며 실습용 사용자 이름과 비밀번호는 모두 `stock_fifo`입니다. 포트가 겹치면 같은 터미널에서 `export FIFO_DB_PORT=55440` 후 Compose와 Gradle을 실행하세요. API 포트는 `SERVER_PORT`로 바꿀 수 있습니다.
 
-다른 답안을 실행할 때는 현재 브랜치에서 먼저 `docker compose down`으로 포트를 비워 주세요.
+새 DB에서 앱을 처음 실행하면 상품 1의 재고는 2개입니다.
 
-새 DB에는 상품 1과 재고 2개가 있습니다. 요청과 결과는 Compose 볼륨에 저장되므로 앱이나 DB를 재시작해도 이어집니다. 마치면 `docker compose down`으로 종료하세요. `docker compose down -v`는 현재 Compose 프로젝트의 볼륨을 삭제합니다. 처음 상태로 되돌리고 싶을 때만 사용하세요.
+### 브랜치를 바꿔 실습할 때
+
+RabbitMQ 예제에서 폴링·SSE·HTTP 응답 대기 브랜치의 기본 Compose 프로젝트 이름은 모두 `stock-fifo-rabbitmq`입니다. 세 브랜치가 같은 DB 볼륨(`fifo-data`)을 쓰기 때문에 남은 재고와 접수번호, 구매 결과가 그대로 이어집니다. RabbitMQ의 큐 데이터도 `rabbitmq-data` 볼륨에 남습니다. 다른 대기열 구성으로 옮기면 그 구성의 볼륨을 사용합니다.
+
+1. 현재 앱을 Ctrl+C로 멈추고 **브랜치를 바꾸기 전에** `docker compose down`으로 포트를 비우세요. 데이터는 볼륨에 남습니다.
+2. `git switch`로 원하는 브랜치로 옮기세요. **이 구성의 구매 기록과 브로커 데이터를 지우고 재고 2개부터 다시 실습하려면** 이때 `docker compose down -v`를 실행하세요. 세 브랜치가 공유하던 실습 기록이 함께 지워집니다.
+3. 새 브랜치에서 `docker compose up -d --wait`를 실행한 뒤 `./gradlew bootRun`으로 앱을 시작하세요.
+
+볼륨을 남겨 두면 공통 구매 예제에서 쓴 `Idempotency-Key`도 DB에 남습니다. 같은 고객이 같은 상품에 그 키를 다시 보내면 이전 접수번호가 돌아옵니다. 이미 처리가 끝났다면 응답은 `200`, 아직 대기 중이면 `202`입니다. 남은 재고로 새 구매를 접수하려면 키를 새 UUID로 바꾸세요.
 
 ## 결과를 SSE로 받기
 
